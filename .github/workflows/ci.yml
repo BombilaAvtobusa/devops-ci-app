@@ -97,3 +97,30 @@ jobs:
         run: |
           docker push "$IMAGE_NAME:$GITHUB_SHA"
           docker push "$IMAGE_NAME:latest"
+
+  deploy:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, devops-vm]
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-devops-vm
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: ansible
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Deploy reviewed image
+        run: DEVOPS_APP_TAG="$GITHUB_SHA" ansible-playbook site.yml
+      - name: Audit the deployed image and server
+        run: DEVOPS_APP_TAG="$GITHUB_SHA" ansible-playbook audit.yml
+      - name: Verify the application through Nginx
+        run: |
+          set -euo pipefail
+          printf 'Deployed commit: %s\n' "$GITHUB_SHA"
+          curl --noproxy '*' --fail --silent --show-error --max-time 20 "http://$DEVOPS_VM_HOST/health"
+          curl --noproxy '*' --fail --silent --show-error --max-time 20 "http://$DEVOPS_VM_HOST/"
